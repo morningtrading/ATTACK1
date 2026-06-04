@@ -136,6 +136,26 @@ class HyperliquidLive:
             print(f"⚠️  Error getting prices for {coin}: {e}")
             return 0.0, 0.0
 
+    def get_all_mids(self) -> Dict[str, float]:
+        """
+        Get current mid prices for ALL coins in one API call.
+
+        Objective: replace N per-position get_ask_bid() calls in the position-update
+        loop with a single fetch when batching is enabled (Phase 3).
+        Rationale: the SDK's Info.all_mids() returns every coin's mid in one request;
+        mid == (ask+bid)/2, which is exactly the current_price the update loop derives.
+        Returns: {coin: mid_price_float}. Empty dict on error (caller then falls back
+        to per-coin get_ask_bid so TP/SL checks never run on missing data).
+        How to test: call once and confirm a known coin (e.g. 'BTC') maps to a
+        positive float matching get_ask_bid()'s midpoint within rounding.
+        """
+        try:
+            mids = self.info.all_mids()  # {coin: "price-as-string"}
+            return {coin: float(px) for coin, px in mids.items()}
+        except Exception as e:
+            print(f"⚠️  Error getting all mids: {e}")
+            return {}
+
     def get_sz_decimals(self, coin: str) -> int:
         """
         Get size decimals for a coin

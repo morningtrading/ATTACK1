@@ -48,6 +48,17 @@ class BaseTradingEngine:
         self.portfolio_file = self.config.PAPER_PORTFOLIO_FILE if hasattr(self.config, 'PAPER_PORTFOLIO_FILE') else self.config.LIVE_PORTFOLIO_FILE
         self.trader_stats_file = self.config.PERFORMANCE_FILE
 
+        # Trades-CSV read cache (Phase 2.3).
+        # Objective: serve the many per-signal reads of trades_file (_is_scalper,
+        # get_recent_trades -> performance score / margin tier) from memory instead
+        # of re-reading the whole CSV each time.
+        # Rationale: trades_file is our own append-only log, so the cache is only
+        # stale if WE appended — and we invalidate on every append. TTL is a
+        # secondary safety bound. Dependencies: time, config.TRADES_CACHE_SECONDS.
+        # How to test: read twice within TTL with a read counter; second hits cache.
+        self._trades_df_cache = None
+        self._trades_df_cache_ts = 0.0
+
         # Initialize CSV files
         self._initialize_files()
 
@@ -250,13 +261,44 @@ class BaseTradingEngine:
 
     # ─── Performance scoring ────────────────────────────────────────────
 
+    def _get_trades_df_cached(self):
+        """Return the trades CSV as a DataFrame, served from a short-TTL cache.
+
+        Objective: collapse the repeated full-CSV reads on the per-signal hot path
+        into one read per TTL window (or per trade, whichever is sooner).
+        Rationale: the file is our own append-only log; _invalidate_trades_cache()
+        is called on every append, so a cache hit can never miss one of our trades.
+        Expected output: a pandas DataFrame (empty if the file is absent).
+        How to test: call twice within TTL -> one disk read; append + invalidate ->
+        next call re-reads.
+        """
+        now = time.time()
+        ttl = float(getattr(self.config, 'TRADES_CACHE_SECONDS', 30))
+        if self._trades_df_cache is not None and (now - self._trades_df_cache_ts) < ttl:
+            return self._trades_df_cache
+        if not self.trades_file.exists():
+            df = pd.DataFrame()
+        else:
+            df = pd.read_csv(self.trades_file)
+        self._trades_df_cache = df
+        self._trades_df_cache_ts = now
+        return df
+
+    def _invalidate_trades_cache(self):
+        """Drop the cached trades DataFrame so the next read reflects a fresh write.
+        Called right after any append to trades_file."""
+        self._trades_df_cache = None
+        self._trades_df_cache_ts = 0.0
+
     def get_recent_trades(self, wallet_address: str, n: int = None) -> list:
         """Get the last N trades for a specific wallet."""
         if n is None:
             n = self.config.RECENT_TRADES_WINDOW
         if not self.trades_file.exists():
             return []
-        df_trades = pd.read_csv(self.trades_file)
+        df_trades = self._get_trades_df_cached()
+        if df_trades.empty:
+            return []
         wallet_trades = df_trades[df_trades['wallet_address'] == wallet_address]
         if len(wallet_trades) == 0:
             return []
@@ -430,7 +472,9 @@ class BaseTradingEngine:
         if not self.trades_file.exists():
             return False
         try:
-            df = pd.read_csv(self.trades_file)
+            df = self._get_trades_df_cached()
+            if df.empty:
+                return False
             wallet_trades = df[df['wallet_address'] == wallet_address].copy()
             min_trades = getattr(self.config, 'MIN_TRADES_FOR_HOLD_TIME_CHECK', 3)
             if len(wallet_trades) < min_trades:
@@ -854,6 +898,7 @@ class BaseTradingEngine:
         df = pd.DataFrame([trade])
         expected_columns = get_schema('live_trades.csv')
         safe_csv_append(df, self.trades_file, expected_columns, validate_schema=False)
+        self._invalidate_trades_cache()  # next read must see this just-written trade
 
         self.last_trade_timestamp = time.time()
 
@@ -1125,7 +1170,7 @@ class BaseTradingEngine:
             'margin_used': self.portfolio['margin_used'],
             'unrealized_pnl': self.portfolio.get('unrealized_pnl', 0.0),
             'realized_pnl': self.portfolio.get('realized_pnl', 0.0),
-            'total_trades': len(pd.read_csv(self.trades_file)) if self.trades_file.exists() else 0,
+            'total_trades': len(self._get_trades_df_cached()),  # cached: snapshot runs every tick
             'open_positions': len(self.open_positions),
             'daily_pnl': self.daily_pnl
         }

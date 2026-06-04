@@ -400,6 +400,7 @@ class LiveTradingEngine(BaseTradingEngine):
         df = pd.DataFrame([trade])
         expected_columns = get_schema('live_trades.csv')
         safe_csv_append(df, self.trades_file, expected_columns, validate_schema=False)
+        self._invalidate_trades_cache()  # next read must see this just-written trade
 
         self.last_trade_timestamp = time.time()
 
@@ -452,6 +453,14 @@ class LiveTradingEngine(BaseTradingEngine):
         positions_to_close = []
         total_positions = len(self.open_positions)
 
+        # Phase 3 (opt-in): fetch every mid price in ONE call instead of one
+        # get_ask_bid() per position. OFF by default — changing the price source
+        # for live TP/SL needs a supervised run to verify. Empty dict (disabled or
+        # error) -> per-coin get_ask_bid fallback below, so behavior is unchanged.
+        all_mids = {}
+        if getattr(config, 'BATCH_POSITION_PRICES', False) and total_positions > 0:
+            all_mids = self.hl.get_all_mids()
+
         for idx, (pos_id, position) in enumerate(self.open_positions.items(), 1):
             print(f"\r      Position {idx:03d} of {total_positions:03d}...", end="", flush=True)
 
@@ -461,8 +470,14 @@ class LiveTradingEngine(BaseTradingEngine):
             tp_price = position['tp_price']
             sl_price = position['sl_price']
 
-            ask, bid = self.hl.get_ask_bid(coin)
-            current_price = (ask + bid) / 2
+            # Use the batched mid when available; otherwise fall back to the
+            # authoritative per-coin ask/bid. current_price == mid either way.
+            mid = all_mids.get(coin)
+            if mid is not None and mid > 0:
+                ask = bid = current_price = mid
+            else:
+                ask, bid = self.hl.get_ask_bid(coin)
+                current_price = (ask + bid) / 2
 
             # Guard against bad price feed: a 0/negative mark (transient API
             # failure or illiquid coin) would be <= sl_price for every LONG and
@@ -710,7 +725,7 @@ class LiveTradingEngine(BaseTradingEngine):
                 'margin_used': account_info['total_margin_used'],
                 'unrealized_pnl': self.portfolio.get('unrealized_pnl', 0.0),
                 'realized_pnl': self.portfolio.get('realized_pnl', 0.0),
-                'total_trades': len(pd.read_csv(self.trades_file)) if self.trades_file.exists() else 0,
+                'total_trades': len(self._get_trades_df_cached()),  # cached: snapshot runs every tick
                 'open_positions': len(self.open_positions),
                 'daily_pnl': self.daily_pnl
             }

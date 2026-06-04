@@ -303,7 +303,9 @@ class LiveCopyTradingSystem:
             true_realized_pnl = 0.0
             if self.engine.trades_file.exists():
                 try:
-                    df_trades = pd.read_csv(self.engine.trades_file)
+                    # Cached read (Phase 2.2): the trades CSV is read once per tick
+                    # and reused for stats + running-statistics below.
+                    df_trades = self.engine._get_trades_df_cached()
                     if not df_trades.empty:
                         true_realized_pnl = df_trades['pnl'].sum()
                 except Exception as e:
@@ -368,8 +370,9 @@ class LiveCopyTradingSystem:
             print(f"{'Positions:':<25} {positions_summary:<75}")
         print("_" * 100)
         
-        # Show running statistics (removed misleading time-based stats)
-        print_running_statistics(self.engine.trades_file)
+        # Show running statistics (removed misleading time-based stats).
+        # Pass the cached frame so it isn't re-read from disk this tick.
+        print_running_statistics(self.engine.trades_file, df_trades=self.engine._get_trades_df_cached())
 
         # Show open positions
         if len(self.engine.open_positions) > 0:
@@ -418,7 +421,7 @@ class LiveCopyTradingSystem:
 
         # Trade statistics
         if self.engine.trades_file.exists():
-            df_trades = pd.read_csv(self.engine.trades_file)
+            df_trades = self.engine._get_trades_df_cached()  # cached: reused within this tick
             if len(df_trades) > 0:
                 total_trades = len(df_trades)
                 winning_trades = len(df_trades[df_trades['pnl'] > 0])

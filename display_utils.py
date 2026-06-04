@@ -168,6 +168,44 @@ def get_bot_statistics(trades_file: Path, start_time: datetime) -> Optional[Dict
 # DISPLAY FUNCTIONS
 # ============================================================================
 
+def classify_signal_filter(signal: Dict) -> Dict:
+    """Single source of truth for the display-side BUY-signal pass/fail check.
+
+    Objective: dedupe the identical filter logic that was copy-pasted into both
+    print_signals_table and print_signals_table_compact (drift risk — a filter
+    rule change had to be edited in two places).
+    Rationale: this is a DISPLAY approximation (value threshold + blocklists only);
+    the authoritative gate lives in the trading engine. Keeping one helper means
+    the two tables can never disagree.
+    Returns: dict(position_value, blocked_wallet, blocked_coin, value_check,
+    will_pass, min_val). config_live preferred, paper config as fallback.
+    How to test: a sub-threshold value -> value_check False, will_pass False; a
+    blocked wallet/coin -> will_pass False regardless of value.
+    """
+    try:
+        import config_live as cf
+    except Exception:
+        import config_paper_v3 as cf
+    position_value = float(signal.get('position_value', 0) or 0.0)
+    wallet_address = (signal.get('wallet_address', '') or '')
+    coin = signal.get('coin', '')
+    blocked_traders = getattr(cf, 'BLOCKED_TRADERS', [])
+    blocked_coins = getattr(cf, 'BLOCKED_COINS', [])
+    min_val = getattr(cf, 'MIN_SIGNAL_VALUE_USD', 0)
+    blocked_wallet = wallet_address.lower() in [w.lower() for w in blocked_traders]
+    blocked_coin = coin in blocked_coins
+    value_check = position_value >= min_val
+    will_pass = value_check and not (blocked_wallet or blocked_coin)
+    return {
+        'position_value': position_value,
+        'blocked_wallet': blocked_wallet,
+        'blocked_coin': blocked_coin,
+        'value_check': value_check,
+        'will_pass': will_pass,
+        'min_val': min_val,
+    }
+
+
 def print_signals_table(signals: List[Dict]):
     """
     Display detected signals in a formatted table with ASCII art header
@@ -225,27 +263,24 @@ def print_signals_table(signals: List[Dict]):
         size_val = signal.get('size', 0)
         size_str = f"{size_val:.4f} {coin}".strip()
         
-        # Check if signal will pass basic filters
-        # (Full filtering logic is in live_trading_engine, this is simplified for display)
-        from config_live import MIN_SIGNAL_VALUE_USD, BLOCKED_TRADERS, BLOCKED_COINS
-        
-        position_value = signal.get('position_value', 0)
-        wallet_address = signal.get('wallet_address', '')
+        # Check if signal will pass basic filters via the shared classifier
+        # (full filtering logic is in live_trading_engine; this is a display proxy).
+        _f = classify_signal_filter(signal)
+        position_value = _f['position_value']
         coin = signal.get('coin', '')
         trader_account_value = signal.get('trader_account_value', 0)
         skin_in_game_pct = signal.get('skin_in_game_pct', 0)
-        
-        # Basic filter checks
-        blocked_wallet = wallet_address.lower() in [w.lower() for w in BLOCKED_TRADERS]
-        blocked_coin = coin in BLOCKED_COINS
-        
+        blocked_wallet = _f['blocked_wallet']
+        blocked_coin = _f['blocked_coin']
+        MIN_SIGNAL_VALUE_USD = _f['min_val']
+
         # For SELL signals (closes), don't show PASS/FAIL - we always follow closes
         if signal_type == 'SELL':
             take_icon = "🔄 CLOSE"
         else:
             # For BUY signals (opens), check if they pass filters (value-only)
-            value_check = position_value >= MIN_SIGNAL_VALUE_USD
-            will_pass = not (blocked_wallet or blocked_coin) and value_check
+            value_check = _f['value_check']
+            will_pass = _f['will_pass']
             # Debug: log every BUY signal evaluation to disk — but ONLY when
             # DEBUG_SIGNAL_FILTER is enabled. This used to fire on every rendered
             # signal every tick (per-tick disk I/O). Lazy config import avoids the
@@ -341,17 +376,12 @@ def print_signals_table_compact(signals: List[Dict]):
         if t == 'SELL':
             klass = 'CLOSE'
         else:
-            try:
-                import config_live as cf
-            except Exception:
-                import config_paper_v3 as cf
-            pv = float(s.get('position_value', 0) or 0.0)
-            blocked_traders = getattr(cf, 'BLOCKED_TRADERS', [])
-            blocked_coins = getattr(cf, 'BLOCKED_COINS', [])
-            min_val = getattr(cf, 'MIN_SIGNAL_VALUE_USD', 0)
-            bw = wallet.lower() in [w.lower() for w in blocked_traders]
-            bc = coin in blocked_coins
-            will_pass = (pv >= min_val) and not (bw or bc)
+            _f = classify_signal_filter(s)
+            pv = _f['position_value']
+            min_val = _f['min_val']
+            bw = _f['blocked_wallet']
+            bc = _f['blocked_coin']
+            will_pass = _f['will_pass']
             if will_pass:
                 klass = 'PASS'
             else:
@@ -599,19 +629,23 @@ def _compute_hyperliquid_real_pnl(hl_export_path: Path = None, bot_start_time: s
 
 
 
-def print_running_statistics(trades_file: Path):
+def print_running_statistics(trades_file: Path, df_trades=None):
     """
     Display running statistics with cumulative PnL and win/loss ratio
     Shows both bot's calculated P&L and Hyperliquid's real P&L (if available)
-    
+
     Args:
         trades_file: Path to live_trades.csv
+        df_trades: Optional pre-loaded DataFrame. When provided (e.g. the engine's
+            cached trades frame), avoids re-reading the CSV — print_summary already
+            loaded it earlier in the same tick.
     """
-    if not trades_file.exists():
+    if df_trades is None and not trades_file.exists():
         return
-    
+
     try:
-        df_trades = pd.read_csv(trades_file)
+        if df_trades is None:
+            df_trades = pd.read_csv(trades_file)
         if len(df_trades) == 0:
             return
         

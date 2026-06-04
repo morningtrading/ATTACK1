@@ -218,6 +218,13 @@ DEBUG_SIGNAL_FILTER = False
 # silently dropping trades. Was hardcoded inside display_utils.
 DEFAULT_BOT_START_TIME = "2025-01-01 00:00:00"
 
+# Batch the per-position price fetch in update_positions via a single allMids call
+# instead of one get_ask_bid() per open position. DEFAULT OFF: this changes the
+# price source that drives LIVE TP/SL trigger decisions, so verify it in a
+# supervised live run (compare mids vs get_ask_bid midpoints) before enabling.
+# When True, any coin missing from the allMids response falls back to get_ask_bid.
+BATCH_POSITION_PRICES = False
+
 # ==================== HYPERLIQUID SETTINGS ====================
 # Will read from local .env file
 ENV_FILE = BASE_DIR / ".env"

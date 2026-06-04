@@ -229,6 +229,38 @@ BATCH_POSITION_PRICES = False
 # Will read from local .env file
 ENV_FILE = BASE_DIR / ".env"
 
+# ==================== TELEGRAM NOTIFICATIONS ====================
+# Objective: push a Telegram message on every trade open/close so the operator
+#   can follow the headless bot from their phone.
+# Rationale: cheapest "is it alive / what did it just do" signal; one HTTPS POST.
+# Credentials live in .env (NEVER commit them) and are loaded here:
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+# Setup: @BotFather -> /newbot -> token; message the bot once; then
+#   https://api.telegram.org/bot<TOKEN>/getUpdates -> read chat.id
+# Test: python LIQ_telegram_notifier.py
+import os
+from dotenv import load_dotenv
+load_dotenv(ENV_FILE)
+
+TELEGRAM_ENABLED = True              # master switch for all Telegram messages
+# Accept several key spellings so existing .env files work unchanged:
+#   token:   TELEGRAM_BOT_TOKEN | TELEGRAM_TOKEN | telegram_token
+#   chat id: TELEGRAM_CHAT_ID   | telegram_id
+TELEGRAM_BOT_TOKEN = (
+    os.getenv("TELEGRAM_BOT_TOKEN")
+    or os.getenv("TELEGRAM_TOKEN")
+    or os.getenv("telegram_token")
+    or ""
+).strip()
+TELEGRAM_CHAT_ID = (
+    os.getenv("TELEGRAM_CHAT_ID")
+    or os.getenv("telegram_id")
+    or ""
+).strip()
+TELEGRAM_NOTIFY_OPEN = True          # message when a position opens
+TELEGRAM_NOTIFY_CLOSE = True         # message when a position closes (with PnL)
+TELEGRAM_TIMEOUT_SEC = 10            # per-request HTTP timeout
+
 # Import and use display function
 from display_utils import print_live_mode_warning
 

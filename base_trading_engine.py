@@ -812,6 +812,16 @@ class BaseTradingEngine:
         # Sound notification
         self._notify_trade_opened()
 
+        # Telegram notification (best-effort; never interrupts trading).
+        # Boundary we understand: a push failure must not abort an open, so the
+        # notifier swallows its own errors and we guard the import too (paper
+        # config has no TELEGRAM_* keys -> notifier no-ops silently).
+        try:
+            import LIQ_telegram_notifier as _tg
+            _tg.notify_trade_opened(self.config, position_data)
+        except Exception as e:
+            print(f"  ⚠️ Telegram open-notify skipped: {e}")
+
     def _notify_trade_opened(self):
         """Play sound notification on trade open. Override in subclass."""
         pass
@@ -949,6 +959,14 @@ class BaseTradingEngine:
 
         # Sound notification
         self._notify_trade_close(pnl)
+
+        # Telegram notification (best-effort; never interrupts trading).
+        # `trade` carries the full closed-trade record incl. realized pnl.
+        try:
+            import LIQ_telegram_notifier as _tg
+            _tg.notify_trade_closed(self.config, trade)
+        except Exception as e:
+            print(f"  ⚠️ Telegram close-notify skipped: {e}")
 
         pnl_emoji = "💰" if pnl > 0 else "💸"
         print(f"     {pnl_emoji} [{tag}] ${pnl:+.2f} ({pnl_pct:+.1f}%)")

@@ -172,15 +172,28 @@ class LiveTradingEngine(BaseTradingEngine):
         position_order_id = order_result.get('position_order_id')
         sl_order_id = order_result.get('sl_order_id')
 
-        # Verify position exists on exchange
+        # Verify position exists on exchange. Distinguish a genuine "not filled"
+        # (snapshot succeeded, no position) from a transient read error (429):
+        # on a read error we TRUST the already-'ok' order result rather than
+        # abort and orphan a position that may well have filled. get_position
+        # now RAISES on API error instead of returning None, so the two cases
+        # are separable here.
         time.sleep(0.5)
-        exchange_pos = self.hl.get_position(coin)
-        if not exchange_pos:
+        try:
+            exchange_pos = self.hl.get_position(coin)
+            verify_errored = False
+        except Exception as e:
+            print(f"  ⚠️  Could not verify {coin} fill ({e}) - trusting order result")
+            exchange_pos = None
+            verify_errored = True
+
+        if not exchange_pos and not verify_errored:
             print(f"  ⚠️  Position not found on exchange - may not have filled")
             return None
 
-        filled_price = exchange_pos.get('entry_price', filled_price)
-        filled_size = exchange_pos.get('size', filled_size)
+        if exchange_pos:
+            filled_price = exchange_pos.get('entry_price', filled_price)
+            filled_size = exchange_pos.get('size', filled_size)
 
         # Hard SL price for safety monitor
         hard_sl_pct = getattr(config, 'SAFETY_HARD_SL_PCT', 1.5)
@@ -244,7 +257,26 @@ class LiveTradingEngine(BaseTradingEngine):
     # ─── Exchange sync ──────────────────────────────────────────────────
 
     def sync_positions_with_exchange(self):
-        """Sync local positions with actual exchange positions."""
+        """Reconcile local positions against ONE exchange snapshot per cycle.
+
+        Fetches user_state once (positions + account value) instead of one
+        `get_position` call per position plus a separate account-value fetch —
+        collapsing ~N+ identical clearinghouseState requests/cycle down to one,
+        which is what was driving the 429 storm.
+
+        On snapshot failure (e.g. 429) we KEEP every position tracked and skip
+        the cycle. A failed read must never be mistaken for "position closed":
+        that is exactly what booked phantom $0 closes and double-counted PnL.
+        A position is closed here ONLY when a *successful* snapshot shows it
+        absent. See HyperliquidLive.get_user_state / parse_position.
+        """
+        try:
+            user_state = self.hl.get_user_state()
+        except Exception as e:
+            print(f"  ⚠️ Position sync skipped — exchange snapshot failed ({e}); "
+                  f"positions kept tracked, retrying next cycle")
+            return
+
         total_unrealized_pnl = 0.0
 
         with self.positions_lock:
@@ -252,10 +284,11 @@ class LiveTradingEngine(BaseTradingEngine):
 
         for pos_id, local_pos in positions_snapshot:
             coin = local_pos['coin']
-            exchange_pos = self.hl.get_position(coin)
+            exchange_pos = self.hl.parse_position(user_state, coin)
 
             if not exchange_pos:
-                # Position closed externally
+                # Authoritative: the snapshot succeeded and the coin is absent,
+                # so the position really did close externally.
                 print(f"  ⚠️ {coin} closed externally")
                 self.event_logger.log_external_closure(pos_id, coin)
                 try:
@@ -275,17 +308,31 @@ class LiveTradingEngine(BaseTradingEngine):
                 total_unrealized_pnl += new_pnl
 
         self.portfolio['unrealized_pnl'] = total_unrealized_pnl
-        self.sync_portfolio_with_exchange()
+        # Account value from the SAME snapshot — no extra API call.
+        self._apply_account_value(self.hl.parse_account_value(user_state))
+
+    def _apply_account_value(self, account_info: dict):
+        """Write balance/margin/equity from a parsed account_value dict.
+
+        Refuses to overwrite a known-good balance with the all-zeros error
+        sentinel from get_account_value (a failed read must not zero the books).
+        """
+        bal = account_info.get('account_value', 0.0)
+        if not bal or bal <= 0:
+            return
+        self.portfolio['balance'] = bal
+        self.portfolio['margin_used'] = account_info.get('total_margin_used', 0.0)
+        self.portfolio['equity'] = bal + self.portfolio.get('unrealized_pnl', 0.0)
 
     def sync_portfolio_with_exchange(self):
-        """Sync portfolio state with live Hyperliquid data."""
+        """Sync portfolio from a fresh account-value fetch (standalone callers).
+
+        The hot per-cycle path uses _apply_account_value with the shared
+        snapshot from sync_positions_with_exchange instead, to avoid a second
+        clearinghouseState request.
+        """
         try:
-            account_info = self.hl.get_account_value()
-            self.portfolio['balance'] = account_info['account_value']
-            self.portfolio['margin_used'] = account_info['total_margin_used']
-            self.portfolio['equity'] = (
-                self.portfolio['balance'] + self.portfolio.get('unrealized_pnl', 0.0)
-            )
+            self._apply_account_value(self.hl.get_account_value())
         except Exception as e:
             print(f"⚠️  Error syncing portfolio: {e}")
 

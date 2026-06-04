@@ -797,65 +797,87 @@ class HyperliquidLive:
             traceback.print_exc()
             return None
 
+    def get_user_state(self) -> Dict:
+        """Fetch the full clearinghouse user_state (positions + margin) in ONE call.
+
+        Single source of truth for both position reconciliation and account
+        value, so one request per cycle serves every open position plus the
+        balance — instead of one `user_state` call per position plus separate
+        account-value calls (the redundancy that produced the 429 storm).
+
+        RAISES on API error (e.g. HTTP 429) — it deliberately does NOT mask a
+        failed read as an empty result. A rate-limited read is otherwise
+        indistinguishable from "no positions", and the caller would book a
+        phantom close for a position that is still open. See parse_position.
+        """
+        return self.info.user_state(self.vault_address)
+
+    @staticmethod
+    def parse_position(user_state: Dict, coin: str) -> Optional[Dict]:
+        """Extract `coin`'s open position from an ALREADY-FETCHED user_state.
+
+        Returns the position dict, or None when the coin genuinely has no open
+        position. Because the snapshot was fetched successfully, None here is
+        authoritative ("flat") — unlike a swallowed API error.
+        """
+        for position in user_state.get("assetPositions", []):
+            pos = position.get("position", {})
+            if pos.get("coin") == coin:
+                size = float(pos.get("szi", 0))
+                if size == 0:
+                    continue
+                return {
+                    'coin': coin,
+                    'size': abs(size),
+                    'direction': 'LONG' if size > 0 else 'SHORT',
+                    'entry_price': float(pos.get("entryPx", 0)),
+                    'unrealized_pnl': float(pos.get("unrealizedPnl", 0)),
+                    'leverage': pos.get("leverage", {}).get("value", 1),
+                    'liquidation_px': float(pos.get("liquidationPx", 0)),
+                    'margin_used': float(pos.get("marginUsed", 0)),
+                    'position_value': float(pos.get("positionValue", 0))
+                }
+        return None  # No position found (authoritative — snapshot succeeded)
+
+    @staticmethod
+    def parse_account_value(user_state: Dict) -> Dict[str, float]:
+        """Extract account/margin summary from an ALREADY-FETCHED user_state."""
+        margin_summary = user_state.get("marginSummary", {})
+        return {
+            'account_value': float(margin_summary.get("accountValue", 0)),
+            'total_margin_used': float(margin_summary.get("totalMarginUsed", 0)),
+            'total_ntl_pos': float(margin_summary.get("totalNtlPos", 0)),
+            'total_raw_usd': float(margin_summary.get("totalRawUsd", 0)),
+            'withdrawable': float(margin_summary.get("withdrawable", 0))
+        }
+
     def get_position(self, coin: str) -> Optional[Dict]:
         """
-        Get current position for a coin
-
-        Args:
-            coin: Coin symbol
+        Get current position for a coin.
 
         Returns:
-            Position dict with keys: coin, size, direction, entry_price, unrealized_pnl
-            Returns None if no position
+            Position dict (coin, size, direction, entry_price, unrealized_pnl, …),
+            or None when there is genuinely no open position.
+
+        RAISES on API error (429/network) instead of returning None — callers
+        that must stay safe under rate limits MUST catch the exception and keep
+        the position tracked rather than assume it closed (see _execute_open /
+        _execute_close / sync_positions_with_exchange).
         """
-        try:
-            user_state = self.info.user_state(self.vault_address)
-
-            for position in user_state.get("assetPositions", []):
-                pos = position.get("position", {})
-                if pos.get("coin") == coin:
-                    size = float(pos.get("szi", 0))
-
-                    if size == 0:
-                        continue
-
-                    return {
-                        'coin': coin,
-                        'size': abs(size),
-                        'direction': 'LONG' if size > 0 else 'SHORT',
-                        'entry_price': float(pos.get("entryPx", 0)),
-                        'unrealized_pnl': float(pos.get("unrealizedPnl", 0)),
-                        'leverage': pos.get("leverage", {}).get("value", 1),
-                        'liquidation_px': float(pos.get("liquidationPx", 0)),
-                        'margin_used': float(pos.get("marginUsed", 0)),
-                        'position_value': float(pos.get("positionValue", 0))
-                    }
-
-            return None  # No position found
-
-        except Exception as e:
-            print(f"⚠️  Error getting position for {coin}: {e}")
-            return None
+        return self.parse_position(self.get_user_state(), coin)
 
     def get_account_value(self) -> Dict[str, float]:
         """
-        Get current account value and margin info
+        Get current account value and margin info.
 
-        Returns:
-            Dict with keys: account_value, total_margin_used, withdrawable
+        Returns zeros on error (legacy callers rely on a dict). The hot
+        per-cycle path should instead use parse_account_value(get_user_state())
+        so a single snapshot serves both positions and account value. The
+        zeros are an error sentinel — _apply_account_value refuses to overwrite
+        a known-good balance with them.
         """
         try:
-            user_state = self.info.user_state(self.vault_address)
-            margin_summary = user_state.get("marginSummary", {})
-
-            return {
-                'account_value': float(margin_summary.get("accountValue", 0)),
-                'total_margin_used': float(margin_summary.get("totalMarginUsed", 0)),
-                'total_ntl_pos': float(margin_summary.get("totalNtlPos", 0)),
-                'total_raw_usd': float(margin_summary.get("totalRawUsd", 0)),
-                'withdrawable': float(margin_summary.get("withdrawable", 0))
-            }
-
+            return self.parse_account_value(self.get_user_state())
         except Exception as e:
             print(f"⚠️  Error getting account value: {e}")
             return {

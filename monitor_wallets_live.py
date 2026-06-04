@@ -28,8 +28,14 @@ class WalletMonitorLive:
     """Monitor multiple wallets for position changes - LIVE TRADING VERSION"""
 
     def __init__(self, wallets_file: str = "data/live_trading_wallets.json", trades_file: str = "data/live_trades.csv"):
+        import config_live as config
         self.api = HyperliquidAPI()
-        self.api_async = HyperliquidAPIAsync()  # NEW: Async API for parallel polling
+        # Throttle the async poller to Hyperliquid's /info budget (configurable).
+        # Defaults are conservative if the keys are absent (older configs).
+        self.api_async = HyperliquidAPIAsync(
+            rate_limit_calls=getattr(config, 'API_RATE_LIMIT_CALLS', 8),
+            rate_limit_period=getattr(config, 'API_RATE_LIMIT_PERIOD', 1.0),
+        )  # NEW: Async API for parallel polling
         self.wallets = self.load_wallets(wallets_file)
         self.previous_state = {}  # Store previous positions for comparison
         self.uninitialized_wallets = set()  # Wallets that failed init — skip until baseline

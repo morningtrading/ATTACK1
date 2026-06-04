@@ -163,8 +163,22 @@ MAX_LEVERAGE_CROSS_SOURCE = 2  # BURN-IN: must be ≤ MAX_LEVERAGE (validator en
 
 # ==================== MONITORING SETTINGS ====================
 # How often to check for new trades (seconds)
-# UPDATED 2025-11-15: Reduced from 15s to 5s for faster trade copying
-CHECK_INTERVAL_SECONDS = 3
+# UPDATED 2026-06-04: Raised 3s->30s to stop the 429 storm. With ~500 wallets
+# the per-wallet clearinghouseState poll alone is ~15x Hyperliquid's info
+# budget at 3s; the rate limiter below is the real binding constraint, this
+# just stops the loop from re-firing before a sweep finishes.
+CHECK_INTERVAL_SECONDS = 30
+
+# ─── Wallet-poll API rate limit ──────────────────────────────────────────
+# Objective: keep the async wallet poller under Hyperliquid's /info budget
+#   (~1200 weight/min/IP; clearinghouseState = weight 2 => ~600 calls/min =
+#   10/s sustainable). We cap at 8/s to leave headroom for the engine's own
+#   position/account calls that share the same IP budget.
+# Rationale: the async client defaulted to 50 calls/s (~5x the real budget),
+#   so it fired far past what the server accepts and ate 429s.
+# Effect: a full sweep of N wallets takes ~N/8 seconds (paced, not rejected).
+API_RATE_LIMIT_CALLS = 8          # max API calls per period (per poller instance)
+API_RATE_LIMIT_PERIOD = 1.0       # seconds
 
 # Maximum concurrent open positions (more conservative)
 MAX_CONCURRENT_POSITIONS = 8  # BURN-IN: 8 × $10 max margin = $80 worst-case, buffer on $99 (was 20)

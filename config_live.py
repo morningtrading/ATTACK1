@@ -79,7 +79,7 @@ LIVE_TRADING_ENABLED = True  # ⚠️ MUST BE TRUE TO TRADE REAL MONEY
 # deliberately loose per operator request — the account-level safety net is
 # effectively off; per-trade SL + the $21 margin cap are the real guardrails.
 MIN_ACCOUNT_BALANCE = 10.0        # Stop trading only if balance drops below $10 (near-total drawdown allowed)
-MAX_DAILY_LOSS_PCT = 90.0          # Pause only after losing 90% in a day (~$89 on $99)
+MAX_DAILY_LOSS_PCT = 100.0         # AGGRESSIVE TEST (breaker stripped): pauses only at ~total daily loss
 MAX_DAILY_LOSS_USD = 89.0          # Reference value (actual limit calculated from real balance at startup)
 # UPDATED 2025-11-10: Daily loss limit now calculated dynamically from account balance at bot start
 
@@ -88,7 +88,7 @@ MAX_DAILY_LOSS_USD = 89.0          # Reference value (actual limit calculated fr
 # Pass if position_value (unleveraged) >= MIN_SIGNAL_VALUE_USD
 
 # Position value filter ONLY (skin/margin filters disabled)
-MIN_SIGNAL_VALUE_USD = 1000.0      # Minimum unleveraged position value in USD
+MIN_SIGNAL_VALUE_USD = 100.0       # AGGRESSIVE TEST: was 1000.0 — let far more signals through
 
 # Legacy margin filter (disabled)
 # MIN_SIGNAL_MARGIN_PCT = 0.0      # Unused
@@ -99,8 +99,8 @@ MIN_SIGNAL_VALUE_USD = 1000.0      # Minimum unleveraged position value in USD
 
 # ==================== POSITION SIZING (DYNAMIC MARGIN) ====================
 # margin per copy = BASE_MARGIN_USD × tier_multiplier (same system as paper)
-BASE_MARGIN_USD = 6                 # BURN-IN: 6 × 3.5 (top premium) = $21, so the cap below binds exactly
-MAX_MARGIN_PER_COPY_USD = 21.0      # BURN-IN: HARD ceiling per copy regardless of multiplier (premium wallets reach 3.5×)
+BASE_MARGIN_USD = 15                # AGGRESSIVE TEST: was 6 — bigger base size per copy
+MAX_MARGIN_PER_COPY_USD = 50.0      # AGGRESSIVE TEST: was 21.0 — bigger hard ceiling per copy
 MIN_ORDER_NOTIONAL_USD = 10.0       # BURN-IN: skip copies under Hyperliquid's ~$10 min notional before hitting the exchange
 RECENT_TRADES_WINDOW = 10              # Last N trades to analyze
 MIN_TRADES_FOR_SCALING = 1             # Aligned to paper (was 5). Score-based
@@ -112,8 +112,8 @@ MIN_TRADES_FOR_SCALING = 1             # Aligned to paper (was 5). Score-based
 # Margin multipliers based on performance score (0-100) - More conservative
 MARGIN_MULTIPLIER_EXCELLENT = 2.0      # Score >= 85 (vs 3.0x paper)
 MARGIN_MULTIPLIER_GOOD = 1.5           # Score >= 65 (vs 2.0x paper)
-MARGIN_MULTIPLIER_NORMAL = 0.5         # Score >= 45 (REDUCED from 1.0x)
-MARGIN_MULTIPLIER_POOR = 0.25          # Score < 45 (REDUCED from 0.5x)
+MARGIN_MULTIPLIER_NORMAL = 1.0         # AGGRESSIVE TEST: was 0.5 — full size for average wallets
+MARGIN_MULTIPLIER_POOR = 0.5           # AGGRESSIVE TEST: was 0.25
 
 # Performance score thresholds (higher bar than paper)
 SCORE_THRESHOLD_EXCELLENT = 85         # vs 80 paper
@@ -134,15 +134,15 @@ TRAILING_SL_STEP_PCT = 1.2             # Lock in profits faster (vs 0.6% paper)
 # Block wallet if BOTH conditions are true:
 # 1. Has N consecutive losses (STOP_IF_CONSECUTIVE_LOSSES)
 # 2. Total losing trades > total winning trades
-ENABLE_TRADER_FILTERING = True
-STOP_IF_CONSECUTIVE_LOSSES = 4  # Increased from 3 to avoid premature blocking
+ENABLE_TRADER_FILTERING = False  # AGGRESSIVE TEST: was True — don't drop losing traders
+STOP_IF_CONSECUTIVE_LOSSES = 4  # Increased from 3 to avoid premature blocking (moot while filtering off)
 
 # ==================== SCALPER FILTERING ====================
 # Skip traders who close positions too quickly (high-frequency scalpers)
 # Scalpers typically hold for 1-5 minutes and take 0.01-0.1% profits
 # These tiny moves don't cover fees/slippage, resulting in net losses
-ENABLE_SCALPER_FILTERING = True
-MIN_AVG_HOLD_TIME_MINUTES = 3   # Skip traders with average hold time < 3 minutes
+ENABLE_SCALPER_FILTERING = False  # AGGRESSIVE TEST: was True — don't drop fast/scalper traders
+MIN_AVG_HOLD_TIME_MINUTES = 3   # Skip traders with average hold time < 3 minutes (moot while filtering off)
 MIN_TRADES_FOR_HOLD_TIME_CHECK = 3  # Need at least 3 trades to calculate avg hold time
 
 # ==================== TRADE DIRECTION MODE ====================
@@ -152,14 +152,14 @@ TRADE_MODE = "BOTH"
 
 # Maximum leverage to use (safety cap) - More conservative
 # NOTE: Actual leverage will be capped to coin's maxLeverage if lower (e.g., 3x for IOTA/SUPER/MEME)
-MAX_LEVERAGE = 2  # BURN-IN: hard cap at 2x for first live test (was 10)
+MAX_LEVERAGE = 5  # AGGRESSIVE TEST: was 2
 
 # Tighter cap applied when the source wallet's position is in CROSS margin mode.
 # We trade ISOLATED, so the source can survive deeper drawdowns than we can.
 # Halving leverage roughly doubles our survival distance and brings our
 # liquidation point closer to where CROSS-source wallets actually exit losers.
 # Signals with unknown margin_type fall back to this conservative cap.
-MAX_LEVERAGE_CROSS_SOURCE = 2  # BURN-IN: must be ≤ MAX_LEVERAGE (validator enforces); was 5
+MAX_LEVERAGE_CROSS_SOURCE = 5  # AGGRESSIVE TEST: was 2; must be ≤ MAX_LEVERAGE
 
 # ==================== MONITORING SETTINGS ====================
 # How often to check for new trades (seconds)
@@ -167,19 +167,19 @@ MAX_LEVERAGE_CROSS_SOURCE = 2  # BURN-IN: must be ≤ MAX_LEVERAGE (validator en
 CHECK_INTERVAL_SECONDS = 3
 
 # Maximum concurrent open positions (more conservative)
-MAX_CONCURRENT_POSITIONS = 8  # BURN-IN: 8 × $10 max margin = $80 worst-case, buffer on $99 (was 20)
+MAX_CONCURRENT_POSITIONS = 15  # AGGRESSIVE TEST: was 8 (more concurrent trades)
 
 # Maximum positions per wallet (limits risk per trader)
-MAX_POSITIONS_PER_WALLET = 1  # BURN-IN: 1 per wallet for max diversification on small account (was 2)
+MAX_POSITIONS_PER_WALLET = 3  # AGGRESSIVE TEST: was 1 (more trades per wallet)
 
 # Maximum positions per coin per wallet (avoid doubling down)
 # UPDATED 2025-11-10: Changed from 2 to 1 for strict enforcement (1 trade per coin per wallet)
-MAX_POSITIONS_PER_COIN_PER_WALLET = 1
+MAX_POSITIONS_PER_COIN_PER_WALLET = 2  # AGGRESSIVE TEST: was 1
 
 # ==================== SAFETY MONITOR (CRITICAL) ====================
 # Independent thread that continuously monitors positions and force-closes
 # any that breach hard stop loss limits. This runs separately from main bot.
-SAFETY_MONITOR_ENABLED = True          # Enable independent safety monitor thread
+SAFETY_MONITOR_ENABLED = False         # AGGRESSIVE TEST (breaker stripped): NO force-close backstop
 SAFETY_MONITOR_INTERVAL = 30           # Check positions every N seconds
 SAFETY_HARD_SL_PCT = 6.0               # Force-close at this % loss OF MARGIN (safety_monitor uses unrealized_pnl/margin).
                                        # At 2x leverage, 6% margin = 3% price — aligns with the 3% exchange/software SL.

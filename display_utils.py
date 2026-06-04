@@ -4,6 +4,7 @@ Display Utilities for Apexliquid Copy Trading Bot
 Centralized display functions with ASCII art headers and formatted tables
 """
 
+import time
 import pandas as pd
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -245,15 +246,24 @@ def print_signals_table(signals: List[Dict]):
             # For BUY signals (opens), check if they pass filters (value-only)
             value_check = position_value >= MIN_SIGNAL_VALUE_USD
             will_pass = not (blocked_wallet or blocked_coin) and value_check
-            # Debug: Log ALL BUY signal evaluations to file
-            debug_file = Path(__file__).parent / 'data' / 'signal_filter_debug.log'
-            debug_file.parent.mkdir(exist_ok=True)
-            unleveraged_value = signal.get('unleveraged_position_value', 0)
-            with open(debug_file, 'a') as f:
-                f.write(f"{datetime.now().isoformat()} | Signal {i} {coin} {signal_type} | "
-                       f"PosVal=${position_value:.0f} UnlevVal=${unleveraged_value:.0f} Skin={skin_in_game_pct:.1f}% | "
-                       f"value_check={value_check} | blocked_wallet={blocked_wallet} blocked_coin={blocked_coin} | "
-                       f"will_pass={will_pass}\n")
+            # Debug: log every BUY signal evaluation to disk — but ONLY when
+            # DEBUG_SIGNAL_FILTER is enabled. This used to fire on every rendered
+            # signal every tick (per-tick disk I/O). Lazy config import avoids the
+            # config_live <-> display_utils circular dependency.
+            try:
+                import config_live
+                _debug_signal_filter = getattr(config_live, 'DEBUG_SIGNAL_FILTER', False)
+            except Exception:
+                _debug_signal_filter = False
+            if _debug_signal_filter:
+                debug_file = Path(__file__).parent / 'data' / 'signal_filter_debug.log'
+                debug_file.parent.mkdir(exist_ok=True)
+                unleveraged_value = signal.get('unleveraged_position_value', 0)
+                with open(debug_file, 'a') as f:
+                    f.write(f"{datetime.now().isoformat()} | Signal {i} {coin} {signal_type} | "
+                           f"PosVal=${position_value:.0f} UnlevVal=${unleveraged_value:.0f} Skin={skin_in_game_pct:.1f}% | "
+                           f"value_check={value_check} | blocked_wallet={blocked_wallet} blocked_coin={blocked_coin} | "
+                           f"will_pass={will_pass}\n")
             
             # Print debug for signals that should fail but might incorrectly pass
             # Value-only debug (simplified)
@@ -463,14 +473,59 @@ def print_portfolio_table(account_info: dict, open_positions: dict, portfolio: d
     print("_" * 100)
 
 
+# Module-level TTL cache for get_hyperliquid_real_pnl().
+# Objective: the default (no-arg) call runs every poll tick (~3s) via
+# print_running_statistics; without a cache it globs ~/Downloads and reads an
+# entire CSV every time. Cache the computed result and refresh at most once per
+# REALPNL_CACHE_SECONDS. Dependencies: _compute_hyperliquid_real_pnl (core),
+# config_live.REALPNL_CACHE_SECONDS (lazy-imported to avoid the circular import
+# with config_live, which imports this module at line ~204).
+_REALPNL_CACHE = {'value': None, 'ts': 0.0}
+
+
+def _realpnl_cache_ttl() -> float:
+    """Read the cache TTL from config, lazily, with a safe default (avoids the
+    config_live <-> display_utils circular import at module load)."""
+    try:
+        import config_live
+        return float(getattr(config_live, 'REALPNL_CACHE_SECONDS', 120))
+    except Exception:
+        return 120.0
+
+
 def get_hyperliquid_real_pnl(hl_export_path: Path = None, bot_start_time: str = None):
+    """Cached front door to _compute_hyperliquid_real_pnl.
+
+    Only the hot path — both args None, i.e. the per-tick call — is cached, so
+    callers that pass explicit args always get a fresh computation. Returns the
+    same dict (or None) the core returns.
+    How to test: call twice within the TTL with a stat-counter on disk reads;
+    the second call should not re-read. Call with explicit args -> always fresh.
+    """
+    if hl_export_path is not None or bot_start_time is not None:
+        return _compute_hyperliquid_real_pnl(hl_export_path, bot_start_time)
+
+    now = time.time()
+    if _REALPNL_CACHE['value'] is not None and (now - _REALPNL_CACHE['ts']) < _realpnl_cache_ttl():
+        return _REALPNL_CACHE['value']
+
+    result = _compute_hyperliquid_real_pnl(hl_export_path, bot_start_time)
+    # Cache successful computations only; leave None uncached so a transient
+    # missing export is retried next tick rather than pinned for the whole TTL.
+    if result is not None:
+        _REALPNL_CACHE['value'] = result
+        _REALPNL_CACHE['ts'] = now
+    return result
+
+
+def _compute_hyperliquid_real_pnl(hl_export_path: Path = None, bot_start_time: str = None):
     """
     Calculate real P&L from Hyperliquid trade export
-    
+
     Args:
         hl_export_path: Path to Hyperliquid trade_history CSV export (if None, looks in Downloads)
         bot_start_time: When bot started trading (ISO format). If None, reads from bot_status.json
-    
+
     Returns:
         dict with real statistics or None if export not found
     """
@@ -479,12 +534,18 @@ def get_hyperliquid_real_pnl(hl_export_path: Path = None, bot_start_time: str = 
         if bot_start_time is None:
             import json
             status_file = Path("data/bot_status.json")
+            # Fallback start time comes from config (was hardcoded '2025-11-15').
+            try:
+                import config_live
+                default_start = getattr(config_live, 'DEFAULT_BOT_START_TIME', '2025-01-01 00:00:00')
+            except Exception:
+                default_start = '2025-01-01 00:00:00'
             if status_file.exists():
                 with open(status_file, 'r') as f:
                     status = json.load(f)
-                    bot_start_time = status.get('bot_start_time', '2025-11-15 00:00:00')
+                    bot_start_time = status.get('bot_start_time', default_start)
             else:
-                bot_start_time = '2025-11-15 00:00:00'  # Default to today if no status file
+                bot_start_time = default_start  # No status file -> inclusive fallback
         
         # Try to find most recent Hyperliquid export
         if hl_export_path is None:

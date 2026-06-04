@@ -566,6 +566,16 @@ class LiveCopyTradingSystem:
         except KeyboardInterrupt:
             print(f"\n\n👋 Live trading stopped by user")
 
+            # Graceful shutdown: stop the independent safety-monitor daemon thread
+            # so it isn't orphaned mid force-close (CLAUDE.md: shutdown must close
+            # cleanly). Guarded — safety_monitor is None when disabled in config.
+            if getattr(self.engine, 'safety_monitor', None) is not None:
+                try:
+                    self.engine.safety_monitor.stop()
+                    print("   🛡️  Safety monitor stopped cleanly")
+                except Exception as e:
+                    print(f"   ⚠️  Safety monitor stop error: {e}")
+
             # Final summary
             print(f"\n{'='*100}")
             print(f"FINAL SUMMARY - LIVE TRADING")

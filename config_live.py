@@ -196,6 +196,28 @@ SL_PLACEMENT_MAX_RETRIES = 3           # Retry SL placement N times before closi
 # Example: If wallet flips SOL LONG→SHORT→LONG every 5 seconds, only first trade executes
 MIN_TIME_BETWEEN_TRADES = 30  # Recommended: 30-60 seconds
 
+# ==================== PERFORMANCE / CACHING ====================
+# Objective: stop re-reading large CSVs / exports from disk on every poll tick.
+# Rationale: the main loop runs every CHECK_INTERVAL_SECONDS (3s); globbing the
+# Downloads dir + reading the Hyperliquid export and the trades CSV on every tick
+# is wasteful disk I/O. These TTLs let hot paths serve cached data and refresh
+# only periodically. Dependencies: read by display_utils / the trading engine.
+# Expected output: identical values, just refreshed at most once per TTL window.
+# How to test: set a short TTL and confirm the cache-refresh cadence in logs.
+REALPNL_CACHE_SECONDS = 120     # TTL for get_hyperliquid_real_pnl() disk read+glob
+TRADES_CACHE_SECONDS = 30       # TTL for the engine's trades-CSV DataFrame cache
+REGIME_CACHE_SECONDS = 300      # TTL for market-regime detection (was a getattr default)
+
+# Debug toggle: when True, the signal table writes one line per rendered signal to
+# data/signal_filter_debug.log. Default OFF — that write is per-tick disk I/O.
+# Turn on only while diagnosing why signals are/aren't passing the filters.
+DEBUG_SIGNAL_FILTER = False
+
+# Fallback "bot start time" used by display code when data/bot_status.json is
+# absent. Far-past sentinel so "P&L since start" includes all history rather than
+# silently dropping trades. Was hardcoded inside display_utils.
+DEFAULT_BOT_START_TIME = "2025-01-01 00:00:00"
+
 # ==================== HYPERLIQUID SETTINGS ====================
 # Will read from local .env file
 ENV_FILE = BASE_DIR / ".env"

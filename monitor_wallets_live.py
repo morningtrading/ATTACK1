@@ -15,7 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from hyperliquid_api import HyperliquidAPI
-from hyperliquid_api_async import HyperliquidAPIAsync
+from hyperliquid_api_async import (
+    HyperliquidAPIAsync,
+    parse_positions,
+    account_value_from_state,
+)
 from display_utils import print_signals_table, print_status_table
 from csv_utils import safe_csv_append, initialize_csv_with_schema, get_schema
 from wallet_database_helpers import load_active_wallets, load_disabled_wallets
@@ -334,19 +338,23 @@ class WalletMonitorLive:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
         
-        # Batch fetch all positions and user states in parallel
-        wallet_positions_dict = loop.run_until_complete(
-            self.api_async.get_wallet_positions_batch(self.wallets)
-        )
+        # Single batch fetch: each wallet's clearinghouseState is fetched ONCE,
+        # then positions and account value are derived locally (parse_positions /
+        # account_value_from_state). Previously this made TWO batches over all
+        # wallets (get_wallet_positions_batch + get_user_states_batch), each of
+        # which fetched clearinghouseState per wallet — doubling API volume for
+        # data that lives in the same response. Halves calls per cycle.
         wallet_states_dict = loop.run_until_complete(
-            self.api_async.get_user_states_batch(self.wallets)
+            self.api_async.get_wallet_states_batch(self.wallets)
         )
 
         # Process results
         for i, address in enumerate(self.wallets, 1):
             try:
-                # Get current positions from batch results
-                positions_list = wallet_positions_dict.get(address, None)
+                # Derive current positions from the single state fetch.
+                # parse_positions preserves the P0 #3 contract: None (fetch failed)
+                # stays distinct from [] (genuinely no positions).
+                positions_list = parse_positions(wallet_states_dict.get(address))
 
                 # P0 #3 guard: None means the batch fetch FAILED for this wallet
                 # (timeout / 429 / 5xx). Treating it as [] would close every
@@ -389,11 +397,8 @@ class WalletMonitorLive:
                 for pos in positions_list:
                     current_positions[pos['coin']] = pos
 
-                # Get trader's account value from batch results
-                trader_account_value = 0
-                user_state = wallet_states_dict.get(address)
-                if user_state and 'marginSummary' in user_state:
-                    trader_account_value = float(user_state['marginSummary'].get('accountValue', 0))
+                # Account value comes from the SAME state object (no second fetch).
+                trader_account_value = account_value_from_state(wallet_states_dict.get(address))
 
                 # Get previous state
                 previous_positions = self.previous_state.get(address, {})

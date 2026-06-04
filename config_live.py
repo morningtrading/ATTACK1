@@ -59,7 +59,7 @@ BLOCKED_COINS = {
     'MELANIA',  # Heavy losses ($-29.95) + 0% WR - 3 trades
     'PAXG',     # 0% WR over 5 trades
     'IOTA',     # High volume (22 trades) + terrible WR (9.1%)
-    # 'HYPE'    # Unblocked 2026-06-04 (was manual block 2025-11-18) — top signal source, re-enabled per operator
+    'HYPE',     # Re-blocked 2026-06-04 — 70% of realized losses (loss-Pareto); was unblocked earlier same day
 }
 
 # Minimum win rate percentage (same as paper)

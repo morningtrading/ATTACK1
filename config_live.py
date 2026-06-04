@@ -79,7 +79,7 @@ LIVE_TRADING_ENABLED = True  # ⚠️ MUST BE TRUE TO TRADE REAL MONEY
 # deliberately loose per operator request — the account-level safety net is
 # effectively off; per-trade SL + the $21 margin cap are the real guardrails.
 MIN_ACCOUNT_BALANCE = 10.0        # Stop trading only if balance drops below $10 (near-total drawdown allowed)
-MAX_DAILY_LOSS_PCT = 90.0          # Pause only after losing 90% in a day (~$89 on $99)
+MAX_DAILY_LOSS_PCT = 50.0          # Operator: pause after 50% daily loss (was 90%)
 MAX_DAILY_LOSS_USD = 89.0          # Reference value (actual limit calculated from real balance at startup)
 # UPDATED 2025-11-10: Daily loss limit now calculated dynamically from account balance at bot start
 
@@ -152,7 +152,7 @@ TRADE_MODE = "BOTH"
 
 # Maximum leverage to use (safety cap) - More conservative
 # NOTE: Actual leverage will be capped to coin's maxLeverage if lower (e.g., 3x for IOTA/SUPER/MEME)
-MAX_LEVERAGE = 2  # BURN-IN: hard cap at 2x for first live test (was 10)
+MAX_LEVERAGE = 5  # Operator: raised to 5x (was 2x burn-in); cross-source cap still 2
 
 # Tighter cap applied when the source wallet's position is in CROSS margin mode.
 # We trade ISOLATED, so the source can survive deeper drawdowns than we can.

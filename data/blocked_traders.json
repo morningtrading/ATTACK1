@@ -1,0 +1,50 @@
+{
+  "blocked_wallets": [
+    "0xb0fbfefc6c325964d0ffc3f909bdda80b8421326",
+    "0xd6e1a6f7bb47aca69aaa511210227d40926ff256",
+    "0x40ebad3d5648f1e542376c0e7152bd4018c9ce35",
+    "0xfed459402e31f2e16260f2d89cd8e654498d35f1",
+    "0x11eee2e0a613af4f636e23ff295e2dac6a191d1d",
+    "0xc977566f8ef21a8fc2438e458d51626067b6515c"
+  ],
+  "note": "Cleared 2026-05-09 -- old Nov 2025 data was stale. Bot DB status=blocked handles blocking now.",
+  "last_cleared": "2026-05-09",
+  "details": [
+    {
+      "address": "0xb0fbfefc6c325964d0ffc3f909bdda80b8421326",
+      "behavior": "0% WR, 3 trades, -$6.00, 3 consecutive losses",
+      "blocked_date": "2026-05-12",
+      "notes": "LDO,kPEPE,VVV"
+    },
+    {
+      "address": "0xd6e1a6f7bb47aca69aaa511210227d40926ff256",
+      "behavior": "50% WR, 2 trades, -$10.22, ZEC loss -$15.79",
+      "blocked_date": "2026-05-12",
+      "notes": "ZEC"
+    },
+    {
+      "address": "0x40ebad3d5648f1e542376c0e7152bd4018c9ce35",
+      "behavior": "0% WR, 2 trades, -$17.41, 2 consecutive losses",
+      "blocked_date": "2026-05-12",
+      "notes": "PURR,HYPE"
+    },
+    {
+      "address": "0xfed459402e31f2e16260f2d89cd8e654498d35f1",
+      "behavior": "HYPE SHORT 0% WR, -$45.00, hit -15% mirror emergency SL after 20.2h",
+      "blocked_date": "2026-05-23",
+      "notes": "HYPE-SHORT carnage (5d analysis)"
+    },
+    {
+      "address": "0x11eee2e0a613af4f636e23ff295e2dac6a191d1d",
+      "behavior": "HYPE SHORT 0% WR, -$45.04, hit -15% mirror emergency SL after 55.8h",
+      "blocked_date": "2026-05-23",
+      "notes": "HYPE-SHORT carnage (5d analysis)"
+    },
+    {
+      "address": "0xc977566f8ef21a8fc2438e458d51626067b6515c",
+      "behavior": "HYPE SHORT 50% WR, -$42.93 over 2 trades, hit -15% mirror emergency SL after 17.5h",
+      "blocked_date": "2026-05-23",
+      "notes": "HYPE-SHORT carnage (5d analysis)"
+    }
+  ]
+}

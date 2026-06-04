@@ -1,0 +1,8 @@
+# Live-bot dependencies — pinned to the versions verified on the source host
+# (Python 3.12). Transitive deps (numpy, msgpack, websockets) resolve automatically.
+pandas==3.0.3
+requests==2.34.0
+aiohttp==3.13.5
+eth-account==0.13.7
+python-dotenv==1.2.2
+hyperliquid-python-sdk==0.23.0
